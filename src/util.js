@@ -2,6 +2,7 @@
 import { createDecipheriv } from 'crypto-browserify';
 import { createWriteStream } from 'streamsaver';
 import { saveAs } from 'file-saver';
+import toBuffer from 'typedarray-to-buffer';
 
 export function fetchAndDecipher(url, key, iv, authTag) {
   const decipher = createDecipheriv(
@@ -12,19 +13,19 @@ export function fetchAndDecipher(url, key, iv, authTag) {
 
   decipher.setAuthTag(Buffer.from(authTag, 'base64'));
 
-  return fetch(url)
-    // Retrieve its body as ReadableStream
-    .then(response => {
-      const contentLength = response.headers.get('Content-Length');
-      return decryptStream(
-        response.body,
-        decipher,
-        Number(contentLength),
-        url
-      );
-    })
-    .catch(err => console.error('fetcherr', err));
-
+  return (
+    fetch(url)
+      // Retrieve its body as ReadableStream
+      .then(response => {
+        const contentLength = response.headers.get('Content-Length');
+        return decryptStream(
+          response.body,
+          decipher,
+          Number(contentLength),
+          url
+        );
+      })
+  );
 }
 
 function emitProgress(totalBytesRead, contentLength, url) {
@@ -49,6 +50,12 @@ function decryptStream(rs, decipher, contentLength, url) {
     return rs.pipeThrough(
       new window.TransformStream({
         transform: async (chunk, controller) => {
+          try {
+            chunk = toBuffer(chunk);
+          } catch (err) {
+            console.error(err);
+          }
+
           // Decrypt chunk and send it out
           const decryptedChunk = decipher.update(chunk);
           controller.enqueue(decryptedChunk);
@@ -72,11 +79,13 @@ function decryptStream(rs, decipher, contentLength, url) {
             return;
           }
 
-          // Decrypt value
-          const decValue = decipher.update(value);
+          const chunk = toBuffer(value);
+
+          // Decrypt chunk
+          const decValue = decipher.update(chunk);
 
           // Emit a progress update
-          totalBytesRead += value.length;
+          totalBytesRead += chunk.length;
           emitProgress(totalBytesRead, contentLength, url);
 
           controller.enqueue(decValue);
